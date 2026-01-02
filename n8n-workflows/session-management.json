@@ -1,0 +1,255 @@
+{
+  "name": "Session Management",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "id": "schedule",
+      "name": "Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.BACKEND_URL }}/api/sessions/all",
+        "authentication": "none",
+        "options": {}
+      },
+      "id": "get-all-sessions",
+      "name": "Get All Sessions",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineAll",
+        "options": {}
+      },
+      "id": "split-sessions",
+      "name": "Split Sessions",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 1,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const now = new Date();\nconst lastActivity = new Date($input.item.json.lastActivity);\nconst timeoutMinutes = 30; // Should match SESSION_TIMEOUT_MINUTES\nconst timeoutMs = timeoutMinutes * 60 * 1000;\nconst timeSinceLastActivity = now.getTime() - lastActivity.getTime();\n\nreturn {\n  isExpired: timeSinceLastActivity > timeoutMs,\n  session: $input.item.json\n};"
+      },
+      "id": "check-timeout",
+      "name": "Check Timeout",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [850, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "condition-expired",
+              "leftValue": "={{ $json.isExpired }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "check-expired",
+      "name": "Check Expired",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1050, 300]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $env.BACKEND_URL }}/api/sessions/{{ $json.session.sessionId }}/expire",
+        "authentication": "none",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "conversationState",
+              "value": "expired"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "expire-session",
+      "name": "Expire Session",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1250, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TWILIO_API_URL }}/Messages.json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "From",
+              "value": "={{ $env.TWILIO_WHATSAPP_NUMBER }}"
+            },
+            {
+              "name": "To",
+              "value": "=whatsapp:{{ $json.session.phoneNumber }}"
+            },
+            {
+              "name": "Body",
+              "value": "Your session has expired due to inactivity. Please send a new message to start again."
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "notify-expired",
+      "name": "Notify Expired",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1450, 200]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "processed",
+              "name": "processed",
+              "value": "={{ $json.session.sessionId }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "log-processed",
+      "name": "Log Processed",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [1650, 300]
+    }
+  ],
+  "connections": {
+    "Schedule": {
+      "main": [
+        [
+          {
+            "node": "Get All Sessions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get All Sessions": {
+      "main": [
+        [
+          {
+            "node": "Split Sessions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Sessions": {
+      "main": [
+        [
+          {
+            "node": "Check Timeout",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Timeout": {
+      "main": [
+        [
+          {
+            "node": "Check Expired",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Expired": {
+      "main": [
+        [
+          {
+            "node": "Expire Session",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Processed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expire Session": {
+      "main": [
+        [
+          {
+            "node": "Notify Expired",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Expired": {
+      "main": [
+        [
+          {
+            "node": "Log Processed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 0,
+  "updatedAt": "2024-01-01T00:00:00.000Z",
+  "versionId": "1"
+}
+
